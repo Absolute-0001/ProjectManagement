@@ -82,7 +82,16 @@ export async function loadWorkspace(workspaceId: string): Promise<WorkspaceData 
   return null;
 }
 
-export async function saveWorkspace(ws: WorkspaceData, broadcastClientId?: string): Promise<void> {
+export interface SaveSyncResult {
+  mode: "cloud" | "local";
+  ok: boolean;
+  error?: string;
+}
+
+export async function saveWorkspace(
+  ws: WorkspaceData,
+  broadcastClientId?: string
+): Promise<SaveSyncResult> {
   const updated: WorkspaceData = {
     ...ws,
     id: ws.id.trim().toUpperCase(),
@@ -107,7 +116,7 @@ export async function saveWorkspace(ws: WorkspaceData, broadcastClientId?: strin
 
   const supabase = getSupabaseClient();
   if (supabase) {
-    await supabase.from("workspaces").upsert(
+    const { error } = await supabase.from("workspaces").upsert(
       {
         id: updated.id,
         name: updated.name,
@@ -117,7 +126,14 @@ export async function saveWorkspace(ws: WorkspaceData, broadcastClientId?: strin
       },
       { onConflict: "id" }
     );
+    if (error) {
+      console.error("[PlanForge] Supabase save error:", error.message);
+      return { mode: "cloud", ok: false, error: error.message };
+    }
+    return { mode: "cloud", ok: true };
   }
+
+  return { mode: "local", ok: true };
 }
 
 export async function uploadFileToWorkspace(

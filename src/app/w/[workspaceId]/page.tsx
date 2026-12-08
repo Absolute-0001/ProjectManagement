@@ -50,8 +50,9 @@ import {
   uploadFileToWorkspace,
 } from "@/lib/storage";
 import { parseUploadedTemplateFile } from "@/lib/excelEngine";
-import { DEFAULT_CATEGORIES, createWorkspaceFromTemplate, normalizeWorkspace } from "@/lib/templates";
+import { DEFAULT_CATEGORIES } from "@/lib/templates";
 import { BUILT_IN_TEMPLATES } from "@/lib/templateCatalog";
+import { isSupabaseConfigured } from "@/lib/supabase";
 import { uid } from "@/lib/dateUtils";
 import GanttView from "@/components/GanttView";
 import FilesDashboardView from "@/components/FilesDashboardView";
@@ -124,7 +125,12 @@ export default function WorkspacePage() {
   const workspaceId = decodeURIComponent(params.workspaceId || "").toUpperCase();
 
   const [ws, setWs] = useState<WorkspaceData | null>(null);
+  const [notFound, setNotFound] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [syncStatus, setSyncStatus] = useState<{
+    state: "idle" | "saving" | "synced" | "error" | "local";
+    error?: string;
+  }>({ state: isSupabaseConfigured() ? "synced" : "local" });
   const [activeTab, setActiveTab] = useState<string>("gantt");
   const [sidebarOpen, setSidebarOpen] = useState(true);
 
@@ -172,15 +178,15 @@ export default function WorkspacePage() {
     let mounted = true;
     (async () => {
       setLoading(true);
-      let loaded = await loadWorkspace(workspaceId);
-      if (!loaded) {
-        loaded = normalizeWorkspace(
-          createWorkspaceFromTemplate("software", `Project ${workspaceId}`, workspaceId)
-        );
-        await saveWorkspace(loaded, clientIdRef.current);
-      }
+      setNotFound(false);
+      const loaded = await loadWorkspace(workspaceId);
       if (mounted) {
-        setWs(loaded);
+        if (!loaded) {
+          setNotFound(true);
+          setWs(null);
+        } else {
+          setWs(loaded);
+        }
         setLoading(false);
       }
     })();
@@ -295,7 +301,12 @@ export default function WorkspacePage() {
           activityLog: nextLogs,
           updatedAt: new Date().toISOString(),
         };
-        void saveWorkspace(next, clientIdRef.current);
+        setSyncStatus({ state: "saving" });
+        void saveWorkspace(next, clientIdRef.current).then((res) => {
+          if (res.mode === "local") setSyncStatus({ state: "local" });
+          else if (res.ok) setSyncStatus({ state: "synced" });
+          else setSyncStatus({ state: "error", error: res.error });
+        });
         return next;
       });
     },
@@ -545,10 +556,29 @@ export default function WorkspacePage() {
     return q ? all.filter((x) => x.label.toLowerCase().includes(q)).slice(0, 10) : tabs.slice(0, 10);
   }, [searchQuery, ws, dynamicSidebarGroups]);
 
-  if (loading || !ws) {
+  if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50 text-xs font-medium text-slate-500">
         Loading {workspaceId}...
+      </div>
+    );
+  }
+
+  if (notFound || !ws) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-100 p-4">
+        <div className="w-full max-w-sm space-y-3 rounded-xl border border-slate-200 bg-white p-6 text-center shadow-lg">
+          <div className="text-base font-bold text-slate-900">Workspace Not Found</div>
+          <p className="text-xs text-slate-500">
+            No project exists with code <span className="font-mono font-bold text-slate-800">{workspaceId}</span>. Double-check the code or create a new project.
+          </p>
+          <button
+            onClick={() => router.push("/")}
+            className="w-full rounded-lg bg-blue-600 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+          >
+            Back to Workspace Login
+          </button>
+        </div>
       </div>
     );
   }
@@ -714,6 +744,37 @@ export default function WorkspacePage() {
           </div>
 
           <div className="flex items-center gap-1.5">
+            {/* Live Cloud / Local Sync Indicator */}
+            <span
+              title={syncStatus.error || (syncStatus.state === "local" ? "Saved locally in browser" : "Synced with Supabase Cloud")}
+              className={`hidden items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-semibold lg:inline-flex ${
+                syncStatus.state === "error"
+                  ? "bg-red-50 text-red-700 border border-red-200"
+                  : syncStatus.state === "local"
+                  ? "bg-amber-50 text-amber-700 border border-amber-200"
+                  : "bg-emerald-50 text-emerald-700 border border-emerald-200"
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  syncStatus.state === "error"
+                    ? "bg-red-500"
+                    : syncStatus.state === "local"
+                    ? "bg-amber-500"
+                    : syncStatus.state === "saving"
+                    ? "bg-blue-500 animate-pulse"
+                    : "bg-emerald-500"
+                }`}
+              />
+              {syncStatus.state === "error"
+                ? "Sync Error"
+                : syncStatus.state === "local"
+                ? "Local Only"
+                : syncStatus.state === "saving"
+                ? "Saving..."
+                : "Cloud Synced"}
+            </span>
+
             {/* Quick Search (Ctrl+K) */}
             <button
               onClick={() => setSearchOpen(true)}

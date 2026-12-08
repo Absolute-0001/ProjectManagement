@@ -27,11 +27,27 @@ export function diffDays(startStr: string, endStr: string): number {
   return Math.round((e - s) / (1000 * 60 * 60 * 24));
 }
 
+/**
+ * Cryptographically secure (CSPRNG) 100-bit random Project Code generator.
+ * Uses Web Crypto API (crypto.getRandomValues) with a 32-char unambiguous alphabet
+ * (20 chars × 5 bits = 100 bits of entropy ≈ 1.26 × 10^30 possible codes).
+ */
 export function generateWorkspaceId(): string {
-  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  const part = (len: number) =>
-    Array.from({ length: len }, () => chars[Math.floor(Math.random() * chars.length)]).join("");
-  return `PRJ-${part(4)}-${part(4)}`;
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // 32 chars (exact power of 2 -> zero modulo bias)
+  const totalLen = 20;
+  const randomBytes = new Uint8Array(totalLen);
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    crypto.getRandomValues(randomBytes);
+  } else {
+    for (let i = 0; i < totalLen; i++) {
+      randomBytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  let raw = "";
+  for (let i = 0; i < totalLen; i++) {
+    raw += chars[randomBytes[i] & 31];
+  }
+  return `PRJ-${raw.slice(0, 5)}-${raw.slice(5, 10)}-${raw.slice(10, 15)}-${raw.slice(15, 20)}`;
 }
 
 export function uid(prefix = "id"): string {
