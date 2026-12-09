@@ -2,10 +2,19 @@
 
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, GanttChartSquare, KeyRound, Plus, Upload, User } from "lucide-react";
 import {
-  STARTER_TEMPLATES,
-  TemplateKey,
+  ArrowRight,
+  FileSpreadsheet,
+  GanttChartSquare,
+  KeyRound,
+  Layers,
+  Network,
+  Plus,
+  ShieldCheck,
+  Upload,
+  User,
+} from "lucide-react";
+import {
   createWorkspaceFromTemplate,
   normalizeWorkspace,
 } from "@/lib/templates";
@@ -60,14 +69,15 @@ export default function HomePage() {
     await enterWorkspace(cleaned, user);
   };
 
-  const handleCreateTemplate = async (template: TemplateKey) => {
+  const handleCreateBlank = async (e: React.FormEvent) => {
+    e.preventDefault();
     setErrorMsg(null);
     const user = ensureName();
     if (!user) return;
     setBusy(true);
     try {
       const ws = normalizeWorkspace(
-        createWorkspaceFromTemplate(template, projectName || undefined)
+        createWorkspaceFromTemplate("blank", projectName || undefined)
       );
       ws.activityLog = [
         {
@@ -155,14 +165,30 @@ export default function HomePage() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-5xl space-y-8 px-6 py-10">
-        {/* Login Card (Name + Project Code) & Direct Upload */}
+      <main className="mx-auto max-w-5xl space-y-10 px-6 py-10">
+        {/* Marketing Hero */}
+        <section className="max-w-3xl space-y-3">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700">
+            Gantt-First Collaborative Project Management
+          </span>
+          <h1 className="text-3xl font-extrabold tracking-tight text-slate-900 sm:text-4xl">
+            Plan, Schedule, and Collaborate — Without Account Friction.
+          </h1>
+          <p className="text-sm leading-relaxed text-slate-600 sm:text-base">
+            Bring your desktop <strong>ProjectLibre</strong> and <strong>Excel</strong> schedules
+            online in seconds. Share a private, unguessable Project Code with your team to edit
+            Gantt timelines, visualize Critical Path card networks, customize PMBOK &amp; Business
+            Model Canvas templates, and export everything as PDF, Word, Excel, or a single ZIP.
+          </p>
+        </section>
+
+        {/* Workspace Login (Name + Project Code) & Direct Upload */}
         <div className="grid gap-6 md:grid-cols-12">
           <form
             onSubmit={handleJoin}
             className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-2xs md:col-span-7"
           >
-            <h1 className="text-xl font-bold text-slate-900">Workspace Login</h1>
+            <h2 className="text-base font-bold text-slate-900">Enter an Existing Workspace</h2>
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label className="text-[11px] font-semibold text-slate-600">Your Name *</label>
@@ -215,7 +241,9 @@ export default function HomePage() {
             <span className="mt-2 text-sm font-semibold text-slate-900">
               {busy ? "Importing..." : "Upload ProjectLibre or Excel"}
             </span>
-            <span className="mt-1 text-xs text-slate-500">.pod • .xml • .xlsx</span>
+            <span className="mt-1 text-xs text-slate-500">
+              Start directly from .pod, .xml, or .xlsx
+            </span>
             <input
               type="file"
               accept=".pod,.xml,.xlsx,.xls"
@@ -226,36 +254,81 @@ export default function HomePage() {
           </label>
         </div>
 
-        {/* Create New Workspace */}
-        <section className="space-y-3">
-          <div className="flex items-center justify-between gap-4">
-            <h2 className="text-sm font-bold text-slate-800">Or Create a New Project</h2>
+        {/* Create Blank Workspace Only */}
+        <form
+          onSubmit={handleCreateBlank}
+          className="flex flex-col justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5 shadow-2xs sm:flex-row sm:items-center"
+        >
+          <div>
+            <h2 className="text-sm font-bold text-slate-900">Create a New Blank Workspace</h2>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Starts with a clean slate and generates a private random Project Code automatically.
+            </p>
+          </div>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <input
               value={projectName}
               onChange={(e) => setProjectName(e.target.value)}
-              placeholder="Optional project name..."
-              className="w-56 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs outline-none focus:border-blue-500"
+              placeholder="Project name (optional)..."
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs outline-none focus:border-blue-500 sm:w-56"
             />
+            <button
+              type="submit"
+              disabled={busy}
+              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {busy ? "Creating..." : "Create Blank Workspace"}
+            </button>
           </div>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            {STARTER_TEMPLATES.map((tpl) => (
-              <button
-                key={tpl.key}
-                disabled={busy}
-                onClick={() => handleCreateTemplate(tpl.key)}
-                className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-4 text-left transition hover:border-blue-500"
-              >
-                <div>
-                  <div className="text-sm font-bold text-slate-900">{tpl.title}</div>
-                  <p className="mt-1 text-xs text-slate-500">{tpl.subtitle}</p>
-                </div>
-                <span className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-blue-600">
-                  <Plus className="h-3.5 w-3.5" /> Create
-                </span>
-              </button>
-            ))}
+        </form>
+
+        {/* Marketing Value Pillars */}
+        <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <GanttChartSquare className="h-5 w-5 text-blue-600" />
+            <h3 className="mt-2.5 text-sm font-bold text-slate-900">Spreadsheet + Gantt Sync</h3>
+            <p className="mt-1 text-xs leading-relaxed text-slate-500">
+              Type directly into WBS rows, drag tasks across phases with auto-numbering, and watch
+              timelines and Critical Path update live.
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <Network className="h-5 w-5 text-indigo-600" />
+            <h3 className="mt-2.5 text-sm font-bold text-slate-900">Card Network &amp; CPM</h3>
+            <p className="mt-1 text-xs leading-relaxed text-slate-500">
+              Switch to the interactive Card Graph Canvas to trace task dependencies, isolate the
+              Critical Path, and export charts to PDF or Word.
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <FileSpreadsheet className="h-5 w-5 text-emerald-600" />
+            <h3 className="mt-2.5 text-sm font-bold text-slate-900">Excel, ProjectLibre &amp; PDF</h3>
+            <p className="mt-1 text-xs leading-relaxed text-slate-500">
+              Import `.pod`, `.xml`, `.xlsx`, `.docx`, or `.pdf` templates, edit PDFs directly in
+              the browser, and download everything as a ZIP.
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <ShieldCheck className="h-5 w-5 text-slate-700" />
+            <h3 className="mt-2.5 text-sm font-bold text-slate-900">Private &amp; Audit-Logged</h3>
+            <p className="mt-1 text-xs leading-relaxed text-slate-500">
+              Protected by random Project Codes, 7-day persistent device sessions, and a full
+              activity log showing who changed which template.
+            </p>
           </div>
         </section>
+
+        {/* Subtle Footer */}
+        <footer className="flex items-center justify-between border-t border-slate-200 pt-5 text-xs text-slate-400">
+          <span className="flex items-center gap-1.5">
+            <Layers className="h-3.5 w-3.5" /> PlanForge PM — Collaborative Project Management
+          </span>
+          <span>Cloud-synced • Real-time • Export-ready</span>
+        </footer>
       </main>
     </div>
   );
