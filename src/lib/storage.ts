@@ -3,13 +3,119 @@ import { getSupabaseClient, isSupabaseConfigured } from "./supabase";
 import { normalizeWorkspace } from "./templates";
 
 const STORAGE_PREFIX = "planforge_ws_";
-const RECENT_KEY = "planforge_recent_workspaces";
+const SESSION_PREFIX = "planforge_session_";
 const USER_NAME_KEY = "planforge_display_name";
+const ONE_WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
-export interface RecentWorkspaceSummary {
-  id: string;
+export interface WorkspaceSession {
   name: string;
-  updatedAt: string;
+  expiresAt: number;
+  deviceId?: string;
+}
+
+export async function saveWorkspaceSession(
+  workspaceId: string,
+  name: string
+): Promise<WorkspaceSession> {
+  const normalized = workspaceId.trim().toUpperCase();
+  const cleanName = name.trim() || "Member";
+  let session: WorkspaceSession = {
+    name: cleanName,
+    expiresAt: Date.now() + ONE_WEEK_MS,
+  };
+
+  if (typeof window !== "undefined") {
+    localStorage.setItem(USER_NAME_KEY, cleanName);
+    localStorage.removeItem("planforge_recent_workspaces");
+    try {
+      const resp = await fetch("/api/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ workspaceId: normalized, name: cleanName }),
+      });
+      const json = (await resp.json()) as {
+        ok?: boolean;
+        name?: string;
+        expiresAt?: number;
+        deviceId?: string;
+      };
+      if (json.ok && json.expiresAt) {
+        session = {
+          name: json.name || cleanName,
+          expiresAt: json.expiresAt,
+          deviceId: json.deviceId,
+        };
+      }
+    } catch {
+      // Fall back to local cache below if offline
+    }
+    localStorage.setItem(SESSION_PREFIX + normalized, JSON.stringify(session));
+  }
+
+  return session;
+}
+
+export async function getWorkspaceSession(
+  workspaceId: string
+): Promise<WorkspaceSession | null> {
+  if (typeof window === "undefined") return null;
+  const normalized = workspaceId.trim().toUpperCase();
+
+  // 1. Check server-side device session in Supabase first
+  try {
+    const resp = await fetch(
+      `/api/session?workspaceId=${encodeURIComponent(normalized)}`,
+      { cache: "no-store" }
+    );
+    const json = (await resp.json()) as {
+      mode?: "cloud" | "local";
+      authenticated?: boolean;
+      name?: string;
+      expiresAt?: number;
+      deviceId?: string;
+    };
+    if (json.authenticated && json.name && json.expiresAt) {
+      return {
+        name: json.name,
+        expiresAt: json.expiresAt,
+        deviceId: json.deviceId,
+      };
+    }
+    if (json.mode === "cloud" && json.authenticated === false) {
+      // Server says this device has no active session — also clear stale local copy
+      localStorage.removeItem(SESSION_PREFIX + normalized);
+      return null;
+    }
+  } catch {
+    // Offline fallback below
+  }
+
+  // 2. Local fallback when running without Supabase
+  try {
+    const raw = localStorage.getItem(SESSION_PREFIX + normalized);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as WorkspaceSession;
+    if (!parsed?.name || !parsed?.expiresAt || Date.now() > parsed.expiresAt) {
+      localStorage.removeItem(SESSION_PREFIX + normalized);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export async function clearWorkspaceSession(workspaceId: string): Promise<void> {
+  if (typeof window === "undefined") return;
+  const normalized = workspaceId.trim().toUpperCase();
+  localStorage.removeItem(SESSION_PREFIX + normalized);
+  try {
+    await fetch(`/api/session?workspaceId=${encodeURIComponent(normalized)}`, {
+      method: "DELETE",
+    });
+  } catch {
+    // ignore
+  }
 }
 
 export function getDisplayName(): string {
@@ -24,23 +130,6 @@ export function getDisplayName(): string {
 export function setDisplayName(name: string): void {
   if (typeof window === "undefined") return;
   localStorage.setItem(USER_NAME_KEY, name.trim() || "Guest");
-}
-
-export function getRecentWorkspaces(): RecentWorkspaceSummary[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const raw = localStorage.getItem(RECENT_KEY);
-    return raw ? JSON.parse(raw) : [];
-  } catch {
-    return [];
-  }
-}
-
-export function recordRecentWorkspace(ws: Pick<WorkspaceData, "id" | "name" | "updatedAt">): void {
-  if (typeof window === "undefined") return;
-  const list = getRecentWorkspaces().filter((w) => w.id !== ws.id);
-  list.unshift({ id: ws.id, name: ws.name, updatedAt: ws.updatedAt });
-  localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 12)));
 }
 
 export async function loadWorkspace(
@@ -65,7 +154,6 @@ export async function loadWorkspace(
           const ws = normalizeWorkspace(json.workspace);
           try {
             localStorage.setItem(STORAGE_PREFIX + normalized, JSON.stringify(ws));
-            recordRecentWorkspace(ws);
           } catch {
             // ignore quota
           }
@@ -87,7 +175,6 @@ export async function loadWorkspace(
     if (raw) {
       try {
         const ws = normalizeWorkspace(JSON.parse(raw) as WorkspaceData);
-        recordRecentWorkspace(ws);
         return { workspace: ws, mode: "local" };
       } catch {
         return { workspace: null, mode: "local" };
@@ -117,7 +204,6 @@ export async function saveWorkspace(
   if (typeof window !== "undefined") {
     try {
       localStorage.setItem(STORAGE_PREFIX + updated.id, JSON.stringify(updated));
-      recordRecentWorkspace(updated);
     } catch {
       // Ignore quota errors if very large local file preview
     }

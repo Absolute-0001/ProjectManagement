@@ -10,9 +10,8 @@ import {
   normalizeWorkspace,
 } from "@/lib/templates";
 import {
-  RecentWorkspaceSummary,
-  getRecentWorkspaces,
   saveWorkspace,
+  saveWorkspaceSession,
   setDisplayName,
   uploadFileToWorkspace,
 } from "@/lib/storage";
@@ -24,14 +23,13 @@ export default function HomePage() {
   const [memberName, setMemberName] = useState("");
   const [joinId, setJoinId] = useState("");
   const [projectName, setProjectName] = useState("");
-  const [recent, setRecent] = useState<RecentWorkspaceSummary[]>([]);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
     const saved = localStorage.getItem("planforge_display_name");
     if (saved && !saved.startsWith("Member-")) setMemberName(saved);
-    setRecent(getRecentWorkspaces());
+    localStorage.removeItem("planforge_recent_workspaces");
   }, []);
 
   const ensureName = (): string | null => {
@@ -44,21 +42,22 @@ export default function HomePage() {
     return clean;
   };
 
-  const enterWorkspace = (id: string) => {
-    sessionStorage.setItem(`planforge_auth_${id}`, "1");
+  const enterWorkspace = async (id: string, user: string) => {
+    await saveWorkspaceSession(id, user);
     router.push(`/w/${encodeURIComponent(id)}`);
   };
 
-  const handleJoin = (e: React.FormEvent) => {
+  const handleJoin = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
-    if (!ensureName()) return;
+    const user = ensureName();
+    if (!user) return;
     const cleaned = joinId.trim().toUpperCase();
     if (!cleaned) {
-      setErrorMsg("Please enter a Project Code (e.g. PRJ-7X9K-2M4Q).");
+      setErrorMsg("Please enter a Project Code.");
       return;
     }
-    enterWorkspace(cleaned);
+    await enterWorkspace(cleaned, user);
   };
 
   const handleCreateTemplate = async (template: TemplateKey) => {
@@ -80,7 +79,7 @@ export default function HomePage() {
         },
       ];
       await saveWorkspace(ws);
-      enterWorkspace(ws.id);
+      await enterWorkspace(ws.id, user);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to create workspace.");
       setBusy(false);
@@ -129,13 +128,13 @@ export default function HomePage() {
         {
           id: `log_${Date.now()}`,
           user,
-          template: "Files",
+          template: "Workspace",
           action: `Created workspace from uploaded file "${file.name}"`,
           timestamp: new Date().toISOString(),
         },
       ];
       await saveWorkspace(ws);
-      enterWorkspace(ws.id);
+      await enterWorkspace(ws.id, user);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Could not parse uploaded file.");
       setBusy(false);
@@ -152,7 +151,7 @@ export default function HomePage() {
             <GanttChartSquare className="h-5 w-5 text-blue-600" />
             <span>PlanForge PM</span>
           </div>
-          <span className="text-xs text-slate-500">Enter Name + Project Code to Collaborate</span>
+          <span className="text-xs text-slate-500">Private Workspace Access • Name + Project Code</span>
         </div>
       </header>
 
@@ -190,8 +189,8 @@ export default function HomePage() {
                       setJoinId(e.target.value.toUpperCase());
                       if (errorMsg) setErrorMsg(null);
                     }}
-                    placeholder="PRJ-7X9K-2M4Q"
-                    className="w-full font-mono text-sm uppercase outline-none placeholder:font-sans placeholder:normal-case"
+                    placeholder="PRJ-XXXXX-XXXXX-XXXXX-XXXXX"
+                    className="w-full font-mono text-xs uppercase outline-none placeholder:font-sans placeholder:normal-case"
                   />
                 </div>
               </div>
@@ -257,31 +256,6 @@ export default function HomePage() {
             ))}
           </div>
         </section>
-
-        {/* Recent Workspaces */}
-        {recent.length > 0 && (
-          <section className="space-y-2">
-            <h2 className="text-sm font-bold text-slate-800">Recent Workspaces</h2>
-            <div className="grid gap-2.5 sm:grid-cols-3">
-              {recent.map((r) => (
-                <button
-                  key={r.id}
-                  onClick={() => {
-                    if (ensureName()) enterWorkspace(r.id);
-                    else setJoinId(r.id);
-                  }}
-                  className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-left hover:border-blue-500"
-                >
-                  <div className="truncate pr-2">
-                    <div className="truncate text-xs font-semibold text-slate-900">{r.name}</div>
-                    <div className="font-mono text-[11px] text-blue-600">{r.id}</div>
-                  </div>
-                  <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                </button>
-              ))}
-            </div>
-          </section>
-        )}
       </main>
     </div>
   );

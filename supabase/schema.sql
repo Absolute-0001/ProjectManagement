@@ -54,3 +54,23 @@ drop policy if exists "Public workspace files delete" on storage.objects;
 create policy "Public workspace files delete"
   on storage.objects for delete
   using (bucket_id = 'workspace-files');
+
+-- 3. Server-Side 7-Day Device Sessions (HttpOnly device_id cookie -> workspace session)
+create table if not exists public.device_sessions (
+  device_id text not null,
+  workspace_id text not null references public.workspaces(id) on delete cascade,
+  member_name text not null,
+  expires_at timestamptz not null,
+  updated_at timestamptz not null default now(),
+  primary key (device_id, workspace_id)
+);
+
+create index if not exists idx_device_sessions_expires on public.device_sessions (expires_at);
+
+alter table public.device_sessions enable row level security;
+
+drop policy if exists "Allow device session access" on public.device_sessions;
+create policy "Allow device session access"
+  on public.device_sessions for all
+  using (true)
+  with check (true);

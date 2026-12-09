@@ -22,6 +22,7 @@ import {
   Home,
   KeyRound,
   LayoutGrid,
+  LogOut,
   MessageCircle,
   MessageSquare,
   Network,
@@ -31,6 +32,7 @@ import {
   Redo2,
   Search,
   Send,
+  Settings,
   ShieldAlert,
   Table2,
   Undo2,
@@ -43,9 +45,11 @@ import {
 } from "lucide-react";
 import { CustomTemplate, PresenceMember, WorkspaceData } from "@/types/project";
 import {
+  clearWorkspaceSession,
+  getWorkspaceSession,
   loadWorkspace,
   saveWorkspace,
-  setDisplayName,
+  saveWorkspaceSession,
   subscribeWorkspaceSync,
   uploadFileToWorkspace,
 } from "@/lib/storage";
@@ -134,11 +138,15 @@ export default function WorkspacePage() {
   const [activeTab, setActiveTab] = useState<string>("gantt");
   const [sidebarOpen, setSidebarOpen] = useState(true);
 
-  // Name + Project Code Login Gate
+  // Name + Project Code Login Gate (server-side 7-day device session)
   const [authed, setAuthed] = useState(false);
+  const [sessionExpiresAt, setSessionExpiresAt] = useState<number | null>(null);
+  const [deviceIdTag, setDeviceIdTag] = useState<string | undefined>(undefined);
   const [memberName, setMemberName] = useState("");
   const [gateCode, setGateCode] = useState(workspaceId);
   const [gateError, setGateError] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [codeCopied, setCodeCopied] = useState(false);
 
   const [presence, setPresence] = useState<PresenceMember[]>([]);
   const [copied, setCopied] = useState(false);
@@ -162,16 +170,27 @@ export default function WorkspacePage() {
   const clientIdRef = useRef<string>(uid("client"));
   const lastLogRef = useRef<{ tpl: string; ts: number }>({ tpl: "", ts: 0 });
 
-  // Check session auth & saved name
+  // Check server-side 7-day device session
   useEffect(() => {
-    const savedName = localStorage.getItem("planforge_display_name") || "";
-    if (savedName && !savedName.startsWith("Member-")) {
-      setMemberName(savedName);
-    }
-    const isVerified = sessionStorage.getItem(`planforge_auth_${workspaceId}`) === "1";
-    if (isVerified && savedName) {
-      setAuthed(true);
-    }
+    let active = true;
+    (async () => {
+      const existing = await getWorkspaceSession(workspaceId);
+      if (!active) return;
+      if (existing) {
+        setMemberName(existing.name);
+        setSessionExpiresAt(existing.expiresAt);
+        setDeviceIdTag(existing.deviceId);
+        setAuthed(true);
+        return;
+      }
+      const savedName = localStorage.getItem("planforge_display_name") || "";
+      if (savedName && !savedName.startsWith("Member-")) {
+        setMemberName(savedName);
+      }
+    })();
+    return () => {
+      active = false;
+    };
   }, [workspaceId]);
 
   useEffect(() => {
@@ -369,7 +388,7 @@ export default function WorkspacePage() {
     return () => window.removeEventListener("keydown", onKey);
   }, [handleUndo, handleRedo]);
 
-  const handleGateSubmit = (e: React.FormEvent) => {
+  const handleGateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = memberName.trim();
     const cleanCode = gateCode.trim().toUpperCase();
@@ -381,8 +400,9 @@ export default function WorkspacePage() {
       setGateError("Please enter the project code.");
       return;
     }
-    setDisplayName(cleanName);
-    sessionStorage.setItem(`planforge_auth_${cleanCode}`, "1");
+    const sess = await saveWorkspaceSession(cleanCode, cleanName);
+    setSessionExpiresAt(sess.expiresAt);
+    setDeviceIdTag(sess.deviceId);
     if (cleanCode !== workspaceId) {
       router.push(`/w/${encodeURIComponent(cleanCode)}`);
       return;
@@ -392,6 +412,13 @@ export default function WorkspacePage() {
       (prev) => prev,
       `${cleanName} joined workspace ${workspaceId}`
     );
+  };
+
+  const handleSignOut = async () => {
+    await clearWorkspaceSession(workspaceId);
+    setAuthed(false);
+    setSettingsOpen(false);
+    router.push("/");
   };
 
   const handleCreateCustomTemplate = (e: React.FormEvent) => {
@@ -839,6 +866,14 @@ export default function WorkspacePage() {
             </button>
 
             <button
+              onClick={() => setSettingsOpen(true)}
+              className="rounded-md border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+              title="Project Code & Session Settings"
+            >
+              <Settings className="h-3.5 w-3.5" />
+            </button>
+
+            <button
               onClick={() => setChatOpen((v) => !v)}
               className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
             >
@@ -949,6 +984,76 @@ export default function WorkspacePage() {
             </button>
           </form>
         </aside>
+      )}
+
+      {/* Project Code & Session Settings Modal */}
+      {settingsOpen && (
+        <div
+          onClick={() => setSettingsOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-2xl text-xs"
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
+              <span className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
+                <Settings className="h-4 w-4 text-blue-600" /> Project Code & Session Settings
+              </span>
+              <button onClick={() => setSettingsOpen(false)} className="text-slate-400 hover:text-slate-700">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <label className="font-semibold text-slate-600">Project Code</label>
+              <div className="flex items-center gap-2">
+                <input
+                  readOnly
+                  value={ws.id}
+                  className="flex-1 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-2 font-mono text-xs font-bold text-slate-900 outline-none"
+                />
+                <button
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(ws.id);
+                      setCodeCopied(true);
+                      setTimeout(() => setCodeCopied(false), 1800);
+                    } catch {
+                      setCodeCopied(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-2 font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  {codeCopied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                  {codeCopied ? "Copied" : "Copy"}
+                </button>
+              </div>
+              <button
+                onClick={handleCopyInvite}
+                className="w-full rounded-md border border-blue-200 bg-blue-50 py-1.5 font-semibold text-blue-700 hover:bg-blue-100"
+              >
+                {copied ? "Invite Link Copied!" : "Copy Direct Invite Link"}
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between border-t border-slate-200 pt-3">
+              <div className="text-[11px] text-slate-500">
+                Signed in as <strong className="text-slate-800">{memberName}</strong>
+                {deviceIdTag && <span className="ml-1 font-mono text-[10px]">(Device {deviceIdTag})</span>}
+                {sessionExpiresAt && (
+                  <div>Device session valid until {new Date(sessionExpiresAt).toLocaleDateString()} (7d)</div>
+                )}
+              </div>
+              <button
+                onClick={handleSignOut}
+                className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-3 py-1.5 font-semibold text-red-700 hover:bg-red-100"
+              >
+                <LogOut className="h-3.5 w-3.5" /> Sign Out
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* New Custom Template Modal */}
