@@ -43,43 +43,59 @@ export function recordRecentWorkspace(ws: Pick<WorkspaceData, "id" | "name" | "u
   localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 12)));
 }
 
-export async function loadWorkspace(workspaceId: string): Promise<WorkspaceData | null> {
+export async function loadWorkspace(
+  workspaceId: string
+): Promise<{ workspace: WorkspaceData | null; mode: "cloud" | "local"; error?: string }> {
   const normalized = workspaceId.trim().toUpperCase();
 
-  // 1. Try Supabase if configured
-  const supabase = getSupabaseClient();
-  if (supabase) {
-    const { data, error } = await supabase
-      .from("workspaces")
-      .select("data")
-      .eq("id", normalized)
-      .maybeSingle();
+  // 1. Try server-side /api/workspace (Supabase PostgreSQL)
+  if (typeof window !== "undefined") {
+    try {
+      const resp = await fetch(`/api/workspace?id=${encodeURIComponent(normalized)}`, {
+        cache: "no-store",
+      });
+      const json = (await resp.json()) as {
+        mode?: "cloud" | "local";
+        workspace?: WorkspaceData | null;
+        error?: string;
+      };
 
-    if (!error && data?.data) {
-      const ws = normalizeWorkspace(data.data as WorkspaceData);
-      if (typeof window !== "undefined") {
-        localStorage.setItem(STORAGE_PREFIX + normalized, JSON.stringify(ws));
-        recordRecentWorkspace(ws);
+      if (json.mode === "cloud") {
+        if (json.workspace) {
+          const ws = normalizeWorkspace(json.workspace);
+          try {
+            localStorage.setItem(STORAGE_PREFIX + normalized, JSON.stringify(ws));
+            recordRecentWorkspace(ws);
+          } catch {
+            // ignore quota
+          }
+          return { workspace: ws, mode: "cloud" };
+        }
+        if (json.error) {
+          return { workspace: null, mode: "cloud", error: json.error };
+        }
+        return { workspace: null, mode: "cloud" };
       }
-      return ws;
+    } catch {
+      // Network error — fall through to localStorage fallback
     }
   }
 
-  // 2. LocalStorage fallback
+  // 2. LocalStorage fallback (when running locally without Supabase)
   if (typeof window !== "undefined") {
     const raw = localStorage.getItem(STORAGE_PREFIX + normalized);
     if (raw) {
       try {
         const ws = normalizeWorkspace(JSON.parse(raw) as WorkspaceData);
         recordRecentWorkspace(ws);
-        return ws;
+        return { workspace: ws, mode: "local" };
       } catch {
-        return null;
+        return { workspace: null, mode: "local" };
       }
     }
   }
 
-  return null;
+  return { workspace: null, mode: "local" };
 }
 
 export interface SaveSyncResult {
@@ -112,25 +128,29 @@ export async function saveWorkspace(
       ch.postMessage({ type: "UPDATE", payload: updated, sender: broadcastClientId });
       ch.close();
     }
-  }
 
-  const supabase = getSupabaseClient();
-  if (supabase) {
-    const { error } = await supabase.from("workspaces").upsert(
-      {
-        id: updated.id,
-        name: updated.name,
-        description: updated.description,
-        data: updated,
-        updated_at: updated.updatedAt,
-      },
-      { onConflict: "id" }
-    );
-    if (error) {
-      console.error("[PlanForge] Supabase save error:", error.message);
-      return { mode: "cloud", ok: false, error: error.message };
+    // Save to server-side /api/workspace (Supabase PostgreSQL)
+    try {
+      const resp = await fetch("/api/workspace", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ workspace: updated }),
+      });
+      const json = (await resp.json()) as SaveSyncResult;
+      if (json.mode === "cloud") {
+        if (!json.ok && json.error) {
+          console.error("[PlanForge] Cloud save error:", json.error);
+        }
+        return json;
+      }
+    } catch (err) {
+      console.error("[PlanForge] Network save error:", err);
+      return {
+        mode: "cloud",
+        ok: false,
+        error: err instanceof Error ? err.message : "Network error",
+      };
     }
-    return { mode: "cloud", ok: true };
   }
 
   return { mode: "local", ok: true };
@@ -149,23 +169,33 @@ export async function uploadFileToWorkspace(
   else if (["doc", "docx", "txt", "md"].includes(ext)) category = "document";
 
   const fileId = `file_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-  const supabase = getSupabaseClient();
   let storagePath: string | undefined;
   let dataUrl: string | undefined;
 
-  if (supabase) {
-    const path = `${workspaceId}/${fileId}_${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
-    const { error } = await supabase.storage
-      .from("workspace-files")
-      .upload(path, file, { upsert: true });
-    if (!error) {
-      storagePath = path;
-      const { data: pub } = supabase.storage.from("workspace-files").getPublicUrl(path);
-      dataUrl = pub.publicUrl;
+  // 1. Upload to Supabase Storage via server-side /api/upload
+  if (typeof window !== "undefined") {
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("workspaceId", workspaceId);
+      fd.append("fileId", fileId);
+      const resp = await fetch("/api/upload", { method: "POST", body: fd });
+      const json = (await resp.json()) as {
+        mode?: "cloud" | "local";
+        ok?: boolean;
+        storagePath?: string;
+        publicUrl?: string;
+      };
+      if (json.ok && json.publicUrl) {
+        storagePath = json.storagePath;
+        dataUrl = json.publicUrl;
+      }
+    } catch {
+      // Fallback below
     }
   }
 
-  // Local dataUrl fallback (for files up to 2.5MB so localStorage stays healthy)
+  // 2. Local dataUrl fallback (if cloud storage unavailable and file <= 2.5MB)
   if (!dataUrl && file.size <= 2.5 * 1024 * 1024) {
     dataUrl = await new Promise<string>((resolve) => {
       const reader = new FileReader();

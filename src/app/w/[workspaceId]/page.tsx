@@ -179,13 +179,18 @@ export default function WorkspacePage() {
     (async () => {
       setLoading(true);
       setNotFound(false);
-      const loaded = await loadWorkspace(workspaceId);
+      const res = await loadWorkspace(workspaceId);
       if (mounted) {
-        if (!loaded) {
+        if (res.mode === "cloud") {
+          setSyncStatus(res.error ? { state: "error", error: res.error } : { state: "synced" });
+        } else {
+          setSyncStatus({ state: "local" });
+        }
+        if (!res.workspace) {
           setNotFound(true);
           setWs(null);
         } else {
-          setWs(loaded);
+          setWs(res.workspace);
         }
         setLoading(false);
       }
@@ -743,11 +748,11 @@ export default function WorkspacePage() {
             />
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 shrink-0">
             {/* Live Cloud / Local Sync Indicator */}
             <span
               title={syncStatus.error || (syncStatus.state === "local" ? "Saved locally in browser" : "Synced with Supabase Cloud")}
-              className={`hidden items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-semibold lg:inline-flex ${
+              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                 syncStatus.state === "error"
                   ? "bg-red-50 text-red-700 border border-red-200"
                   : syncStatus.state === "local"
@@ -822,11 +827,15 @@ export default function WorkspacePage() {
 
             <button
               onClick={handleCopyInvite}
-              className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 font-mono text-xs font-semibold text-blue-700 hover:bg-blue-100"
-              title="Copy workspace link"
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 font-mono text-xs font-semibold text-blue-700 hover:bg-blue-100"
+              title={`Copy workspace link (${ws.id})`}
             >
               {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-              {copied ? "Copied" : ws.id}
+              {copied
+                ? "Copied"
+                : ws.id.length > 16
+                ? `${ws.id.slice(0, 9)}…${ws.id.slice(-5)}`
+                : ws.id}
             </button>
 
             <button
